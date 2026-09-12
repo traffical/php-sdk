@@ -6,6 +6,7 @@ namespace Traffical\Tests\Unit\Engine;
 
 use PHPUnit\Framework\TestCase;
 use Traffical\Engine\Conditions;
+use Traffical\Engine\Undefined;
 use Traffical\Types\BundleCondition;
 
 final class ConditionsTest extends TestCase
@@ -60,6 +61,53 @@ final class ConditionsTest extends TestCase
         $context = ['user' => ['profile' => ['tier' => 'gold']]];
         self::assertTrue(Conditions::evaluate(new BundleCondition('user.profile.tier', 'eq', 'gold'), $context));
         self::assertFalse(Conditions::evaluate(new BundleCondition('user.profile.tier', 'eq', 'silver'), $context));
+    }
+
+    public function testFlatDottedKeyResolvesBeforeTraversal(): void
+    {
+        $cond = new BundleCondition('url.pathname', 'eq', '/pricing');
+        // Redirect-plugin shape: one literal key containing a dot.
+        self::assertTrue(Conditions::evaluate($cond, ['url.pathname' => '/pricing']));
+        // Nested shape still resolves when no flat key exists.
+        self::assertTrue(Conditions::evaluate($cond, ['url' => ['pathname' => '/pricing']]));
+        self::assertSame('/pricing', Conditions::getNestedValue(['url.pathname' => '/pricing'], 'url.pathname'));
+    }
+
+    public function testFlatKeyWinsWhenBothShapesPresent(): void
+    {
+        self::assertSame(1, Conditions::getNestedValue(['a.b' => 1, 'a' => ['b' => 2]], 'a.b'));
+
+        $cond = new BundleCondition('url.pathname', 'eq', '/pricing');
+        self::assertTrue(Conditions::evaluate($cond, [
+            'url.pathname' => '/pricing',
+            'url' => ['pathname' => '/checkout'],
+        ]));
+        self::assertFalse(Conditions::evaluate($cond, [
+            'url.pathname' => '/checkout',
+            'url' => ['pathname' => '/pricing'],
+        ]));
+    }
+
+    public function testFlatNullStopsLookupAndIsAbsent(): void
+    {
+        $context = ['a.b' => null, 'a' => ['b' => 2]];
+        self::assertNull(Conditions::getNestedValue($context, 'a.b'));
+        self::assertFalse(Conditions::evaluate(new BundleCondition('a.b', 'exists'), $context));
+        self::assertTrue(Conditions::evaluate(new BundleCondition('a.b', 'notExists'), $context));
+    }
+
+    public function testMissingUnderBothStepsIsUndefinedAndNeverThrows(): void
+    {
+        self::assertInstanceOf(Undefined::class, Conditions::getNestedValue([], 'url.pathname'));
+        self::assertInstanceOf(Undefined::class, Conditions::getNestedValue(['url' => null], 'url.pathname'));
+        self::assertInstanceOf(Undefined::class, Conditions::getNestedValue(['url' => 'str'], 'url.pathname'));
+        self::assertFalse(Conditions::evaluate(new BundleCondition('url.pathname', 'eq', '/pricing'), ['referrer' => 'x']));
+    }
+
+    public function testStrictTypingPreservedAfterFlatLookup(): void
+    {
+        self::assertFalse(Conditions::evaluate(new BundleCondition('a.b', 'gt', 1), ['a.b' => '2']));
+        self::assertTrue(Conditions::evaluate(new BundleCondition('a.b', 'gt', 1), ['a.b' => 2]));
     }
 
     public function testAndSemantics(): void

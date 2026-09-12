@@ -39,6 +39,7 @@ final class SpecVectorsTest extends TestCase
             'expected_empty_unit_key.json',
             'expected_numeric_unit_key.json',
             'expected_contextual_key_differs.json',
+            'expected_conditions_flat_dotted_key.json',
         ];
 
         foreach ($files as $file) {
@@ -170,7 +171,7 @@ final class SpecVectorsTest extends TestCase
         // Allocation identity: per-policy expectations, for bundles that resolve
         // more than one policy per decision. `allocationKey` pins the warehouse
         // join column; the propensity pins the whole distribution, so a uniform
-        // fallback fails even on a seed that happens to select the same arm.
+        // fallback fails even on a seed that happens to select the same allocation.
         if (isset($tc['expectedPolicies']) && is_array($tc['expectedPolicies'])) {
             /** @var array<string, array<string, mixed>> $expectedPolicies */
             $expectedPolicies = $tc['expectedPolicies'];

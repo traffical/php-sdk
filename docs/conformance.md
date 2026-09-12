@@ -30,6 +30,7 @@ composer conformance
 | `bundle_basic` | Layered bucket-based resolution + caller/bundle defaults fallback |
 | `bundle_conditions` | Condition operators + nested dot-path access + AND semantics |
 | `bundle_conditions_omitted` | **S5** — a relational op with an omitted `value` never matches |
+| `bundle_conditions_flat_dotted_key` | Field lookup — literal flat key (`"url.pathname"`) first, then nested dot-path; flat wins when both are present (skipped until the submodule pin advances past 0.8.0) |
 | `bundle_edge_policies` | Per-entity edge resolution (caller→bundle→policy priority) |
 | `bundle_contextual` | Contextual-bandit scoring (`softmax`, action-probability floor) |
 | `bundle_contextual_boundary` | Near-gridline softmax cases — detects cross-language `exp()` drift |

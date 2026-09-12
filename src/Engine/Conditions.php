@@ -9,7 +9,8 @@ use Traffical\Types\BundleCondition;
 /**
  * Condition evaluation. Conditions are AND-ed: all must match for a policy to
  * apply. Mirrors core-ts semantics including JS strict-equality behavior and
- * dot-path nested access.
+ * the spec's two-step field lookup: literal flat key first ("url.pathname" as
+ * one key, dots included), then dot-path nested access.
  */
 final class Conditions
 {
@@ -115,13 +116,27 @@ final class Conditions
     }
 
     /**
-     * Gets a nested value using dot notation. Returns the {@see Undefined}
-     * sentinel when any path segment is missing (JS `undefined`).
+     * Resolves a condition field against the context (spec "Field lookup").
+     *
+     * 1. Flat key: if `$context` has a key equal to the full `$path` (dots
+     *    included) its value is returned as-is — an explicit `null` is still
+     *    a hit (JS `null`, treated as absent by the operators) and no
+     *    traversal runs.
+     * 2. Nested: otherwise `$path` is split on `.` and walked. Returns the
+     *    {@see Undefined} sentinel when any segment is missing (JS
+     *    `undefined`).
+     *
+     * Precedence: `['a.b' => 1, 'a' => ['b' => 2]]` resolves `a.b` to `1`.
+     * Never throws on a missing path.
      *
      * @param array<string, mixed> $context
      */
     public static function getNestedValue(array $context, string $path): mixed
     {
+        if (array_key_exists($path, $context)) {
+            return $context[$path];
+        }
+
         $parts = explode('.', $path);
         $current = $context;
 

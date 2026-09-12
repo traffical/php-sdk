@@ -427,10 +427,14 @@ final class ResolutionEngine
             return null;
         }
 
+        // Same lookup as condition evaluation (flat key first, then dot path),
+        // so a dotted allowed field such as "user.device_type" captures the
+        // nested value when the context nests and the literal key when flat.
         $filtered = [];
         foreach (array_keys($allowedFields) as $field) {
-            if (array_key_exists($field, $context)) {
-                $filtered[$field] = $context[$field];
+            $value = Conditions::getNestedValue($context, (string) $field);
+            if (!($value instanceof Undefined)) {
+                $filtered[$field] = $value;
             }
         }
 
