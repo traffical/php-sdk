@@ -4,6 +4,18 @@ All notable changes to the Traffical PHP SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/). Pre-1.0, breaking changes
 land in minor releases.
 
+## [0.2.2] - 2026-09-12
+
+### Fixed
+
+- **Condition fields resolve the literal key before the dotted path.**
+  `condition.field` now matches an own property whose name contains dots
+  (`"url.pathname"`) before falling back to nested traversal, per sdk-spec 0.9.0.
+  Flat keys injected by plugins previously never matched. The context-logging
+  allow-list uses the same lookup, so dotted allowed fields capture nested values.
+  Advances the `tests/sdk-spec` submodule to v0.9.0 and enforces its
+  `conditions_flat_dotted_key` conformance vector.
+
 ## [0.2.1] - 2026-07-27
 
 ### Fixed
