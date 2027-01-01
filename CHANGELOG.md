@@ -4,6 +4,18 @@ All notable changes to the Traffical PHP SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/). Pre-1.0, breaking changes
 land in minor releases.
 
+## [0.2.4] - 2027-01-01
+
+### Fixed
+
+- **Exposures of a second experiment in the same layer are no longer dropped as
+  duplicates.** Exposure events were deduplicated by unit, layer and allocation
+  name. When the next experiment in a layer also had an allocation named
+  "Control", for example, its exposures looked like repeats and were not sent for
+  up to 30 minutes (`exposureSessionTtlMs`). The key now has the policy instead of
+  the layer. This affected clients that live longer than one request, such as
+  queue workers. An unchanged allocation is still reported once per session.
+
 ## [0.2.3] - 2027-01-01
 
 ### Fixed
