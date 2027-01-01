@@ -451,7 +451,7 @@ final class Client implements PluginHost
             return;
         }
 
-        $hash = DecisionDeduplicator::hashAssignments($decision->assignments);
+        $hash = DecisionDeduplicator::hashDecision($decision);
         if (!$this->decisionDedup->checkAndMark($unitKey, $hash)) {
             return;
         }

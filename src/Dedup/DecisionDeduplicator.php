@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Traffical\Dedup;
 
+use Traffical\Engine\Strings;
+use Traffical\Types\DecisionMetadata;
+use Traffical\Types\DecisionResult;
+use Traffical\Types\LayerResolution;
+
 /**
- * Pure decision deduplication. Tracks which unit+assignment combinations have
- * been seen to avoid sending duplicate decision events. Port of the core-ts
+ * Pure decision deduplication. Tracks which outcomes have been seen for a unit
+ * to avoid sending duplicate decision events. Port of the core-ts
  * DecisionDeduplicator (in-memory, per process; under PHP-FPM this is
  * per-request unless backed by a shared store).
  */
@@ -28,7 +33,51 @@ final class DecisionDeduplicator
     }
 
     /**
-     * Generates a stable hash string for assignment values (sorted keys).
+     * Generates a stable hash string for the outcome of a decision: the values,
+     * and which policy and allocation they came from.
+     *
+     * The values alone are not enough. A control group usually has the values
+     * that applied before the experiment, so its first decision would look like
+     * a repeat and never be sent, while the other groups are counted.
+     *
+     * For a policy that decides with a probability, the probability and the
+     * context it logs are part of the outcome, because that is what it learns
+     * from. Layers that were not requested are not: the decision is not about
+     * them.
+     */
+    public static function hashDecision(DecisionResult $decision): string
+    {
+        $values = self::hashAssignments($decision->assignments);
+        $layers = array_filter(
+            $decision->metadata->layers,
+            static fn (LayerResolution $layer): bool => $layer->policyId !== null && $layer->attributionOnly !== true,
+        );
+        if (count($layers) === 0) {
+            return $values;
+        }
+
+        $allocations = [];
+        $hasProbability = false;
+        foreach ($layers as $layer) {
+            $hasProbability = $hasProbability || $layer->probability !== null;
+            $allocations[] = implode(',', array_map(self::describeValue(...), [
+                $layer->layerId,
+                // Only set if the layer has a unit of its own.
+                $layer->unitKeyValue,
+                $layer->policyId,
+                $layer->allocationKey ?? $layer->allocationName,
+                $layer->probability,
+                $layer->modelVersion,
+            ]));
+        }
+        sort($allocations, SORT_STRING);
+
+        return implode("\n", [$values, ...$allocations, self::describeContext($decision->metadata, $hasProbability)]);
+    }
+
+    /**
+     * Generates a stable hash string for assignment values (sorted keys). This
+     * does not identify a decision, see {@see hashDecision()}.
      *
      * @param array<string, mixed> $assignments
      */
@@ -49,18 +98,18 @@ final class DecisionDeduplicator
         return implode('|', $parts);
     }
 
-    public static function createKey(string $unitKey, string $assignmentHash): string
+    public static function createKey(string $unitKey, string $decisionHash): string
     {
-        return $unitKey . ':' . $assignmentHash;
+        return $unitKey . ':' . $decisionHash;
     }
 
     /**
      * Returns true if this decision is new (and marks it), false if duplicate
      * within the TTL window.
      */
-    public function checkAndMark(string $unitKey, string $assignmentHash): bool
+    public function checkAndMark(string $unitKey, string $decisionHash): bool
     {
-        $key = self::createKey($unitKey, $assignmentHash);
+        $key = self::createKey($unitKey, $decisionHash);
         $now = self::nowMs();
         $lastSeen = $this->seen[$key] ?? null;
 
@@ -103,6 +152,39 @@ final class DecisionDeduplicator
             asort($this->seen);
             $excess = count($this->seen) - $this->maxEntries;
             $this->seen = array_slice($this->seen, $excess, null, true);
+        }
+    }
+
+    /**
+     * What the policies that decide by context saw, apart from the probability.
+     */
+    private static function describeContext(DecisionMetadata $metadata, bool $hasProbability): string
+    {
+        $context = $metadata->filteredContext ?? [];
+        // A decision that was resolved by the server may not say which fields count.
+        $fields = $metadata->outcomeContextFields ?? ($hasProbability ? array_keys($context) : []);
+        sort($fields, SORT_STRING);
+
+        $parts = [];
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $context)) {
+                $parts[] = self::describeValue((string) $field) . ':' . self::describeValue($context[$field]);
+            }
+        }
+
+        return implode(',', $parts);
+    }
+
+    /**
+     * Text that differs for different values. Never throws: the context can
+     * hold anything.
+     */
+    private static function describeValue(mixed $value): string
+    {
+        try {
+            return json_encode($value, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) { // A JsonSerializable can throw anything.
+            return is_scalar($value) ? Strings::jsString($value) : get_debug_type($value);
         }
     }
 
