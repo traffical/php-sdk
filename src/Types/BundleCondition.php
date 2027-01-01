@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Traffical\Types;
 
+use Traffical\Support\Json;
+
 /**
  * Condition in the bundle. Context predicate evaluated for policy eligibility.
  */
@@ -29,15 +31,19 @@ final class BundleCondition
     }
 
     /**
-     * @param array{field: string, op: string, value?: mixed, values?: list<mixed>} $data
+     * @param array<string, mixed> $data
      */
     public static function fromArray(array $data): self
     {
+        $value = $data['value'] ?? null;
+        $values = $data['values'] ?? null;
+
         return new self(
-            field: $data['field'],
-            op: $data['op'],
-            value: $data['value'] ?? null,
-            values: $data['values'] ?? null,
+            field: Json::str($data, 'field'),
+            op: Json::str($data, 'op'),
+            // S11: a number that is not finite is absent. Nothing matches it (S5).
+            value: is_float($value) && !is_finite($value) ? null : $value,
+            values: is_array($values) ? array_values($values) : null,
         );
     }
 

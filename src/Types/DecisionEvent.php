@@ -66,7 +66,7 @@ final class DecisionEvent implements TrackableEvent
         if ($this->requestedParameters !== null) {
             $out['requestedParameters'] = $this->requestedParameters;
         }
-        if ($this->latencyMs !== null) {
+        if ($this->latencyMs !== null && is_finite($this->latencyMs)) {
             // Schema types latencyMs as an integer; round the millisecond float.
             $out['latencyMs'] = (int) round($this->latencyMs);
         }

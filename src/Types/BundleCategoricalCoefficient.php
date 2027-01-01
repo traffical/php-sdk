@@ -29,7 +29,10 @@ final class BundleCategoricalCoefficient
     {
         $values = [];
         foreach (Json::arr($data, 'values') as $k => $v) {
-            $values[(string) $k] = is_numeric($v) ? (float) $v : 0.0;
+            $number = Json::number($v);
+            if ($number !== null) { // Otherwise `missing` applies.
+                $values[(string) $k] = (float) $number;
+            }
         }
 
         return new self(

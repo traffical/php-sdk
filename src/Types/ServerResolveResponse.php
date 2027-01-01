@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Traffical\Types;
 
 use Traffical\Support\Json;
+use Traffical\Support\RefreshHint;
 
 /**
  * Response from the /v1/resolve endpoint (server-evaluated mode).
@@ -38,7 +39,7 @@ final class ServerResolveResponse
             assignments: $assignments,
             metadata: DecisionMetadata::fromArray($metadata),
             stateVersion: Json::str($data, 'stateVersion'),
-            suggestedRefreshMs: Json::intOrNull($data, 'suggestedRefreshMs'),
+            suggestedRefreshMs: RefreshHint::parse($data['suggestedRefreshMs'] ?? null),
         );
     }
 }

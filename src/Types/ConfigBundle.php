@@ -34,57 +34,58 @@ final class ConfigBundle
     /**
      * @param array<string, mixed> $data
      *
-     * @throws MalformedBundleException when the bundle is structurally unusable
-     *     (S8) — e.g. a missing `hashing` block, empty unitKey, or bucketCount
-     *     below 1. Callers catch this and fail open to a good bundle/defaults.
+     * @throws MalformedBundleException when the bundle is malformed (S8, S11),
+     *     see {@see BundleValidator}. It is rejected as a whole. Callers catch
+     *     this and fail open to a good bundle/defaults.
      */
     public static function fromArray(array $data): self
     {
-        if (!isset($data['hashing']) || !is_array($data['hashing'])) {
+        $hashing = $data['hashing'] ?? null;
+        if (!is_array($hashing)) {
             throw new MalformedBundleException('bundle is missing the hashing config');
         }
-        /** @var array{unitKey?: mixed, bucketCount?: mixed} $hashing */
-        $hashing = $data['hashing'];
-        /** @var list<array{key: string, type: string, default: mixed, layerId: string, namespace?: string}> $parameters */
-        $parameters = $data['parameters'] ?? [];
-        /** @var list<array{id: string, policies?: list<array<string, mixed>>, unitKey?: string}> $layers */
-        $layers = $data['layers'] ?? [];
 
         $entityState = null;
         if (isset($data['entityState']) && is_array($data['entityState'])) {
             $entityState = [];
             foreach ($data['entityState'] as $policyId => $state) {
-                /** @var array{_global?: array<string, mixed>, entities?: array<string, array<string, mixed>>} $state */
-                $entityState[(string) $policyId] = BundleEntityPolicyState::fromArray($state);
+                if (is_array($state)) {
+                    $entityState[(string) $policyId] = BundleEntityPolicyState::fromArray($state);
+                }
             }
         }
 
-        return new self(
+        $bundle = new self(
             version: Json::str($data, 'version'),
             orgId: Json::str($data, 'orgId'),
             projectId: Json::str($data, 'projectId'),
             env: Json::str($data, 'env'),
             hashing: BundleHashingConfig::fromArray($hashing),
             parameters: array_map(
-                static fn (array $p): BundleParameter => BundleParameter::fromArray($p),
-                $parameters,
+                BundleParameter::fromArray(...),
+                BundleValidator::objects($data['parameters'] ?? null, 'parameters'),
             ),
             layers: array_map(
-                static fn (array $l): BundleLayer => BundleLayer::fromArray($l),
-                $layers,
+                BundleLayer::fromArray(...),
+                BundleValidator::objects($data['layers'] ?? null, 'layers'),
             ),
             entityState: $entityState,
         );
+        BundleValidator::validate($bundle);
+
+        return $bundle;
     }
 
     /**
      * @throws JsonException when the payload is not valid JSON
-     * @throws MalformedBundleException when the bundle is structurally unusable (S8)
+     * @throws MalformedBundleException when the bundle is malformed (S8, S11)
      */
     public static function fromJson(string $json): self
     {
-        /** @var array<string, mixed> $data */
         $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data)) {
+            throw new MalformedBundleException('bundle is not a JSON object');
+        }
 
         return self::fromArray($data);
     }

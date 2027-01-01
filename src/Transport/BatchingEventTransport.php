@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Traffical\Transport;
 
 use Http\Discovery\Psr17FactoryDiscovery;
-use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Traffical\Http\HttpClientFactory;
+use Traffical\Support\Json;
 use Traffical\Types\TrackableEvent;
 
 /**
@@ -78,23 +78,13 @@ final class BatchingEventTransport implements EventTransport
         $events = $this->queue;
         $this->queue = [];
 
-        $payload = ['events' => array_map(static fn (TrackableEvent $e): array => $e->toArray(), $events)];
-
         try {
-            $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
-            $this->logger->warning('[Traffical] Failed to encode event batch', ['error' => $e->getMessage()]);
+            $request = $this->requestFactory
+                ->createRequest('POST', rtrim($this->baseUrl, '/') . '/v1/events/batch')
+                ->withHeader('Content-Type', 'application/json')
+                ->withHeader('Authorization', 'Bearer ' . $this->apiKey)
+                ->withBody($this->streamFactory->createStream($this->encodeBatch($events)));
 
-            return;
-        }
-
-        $request = $this->requestFactory
-            ->createRequest('POST', rtrim($this->baseUrl, '/') . '/v1/events/batch')
-            ->withHeader('Content-Type', 'application/json')
-            ->withHeader('Authorization', 'Bearer ' . $this->apiKey)
-            ->withBody($this->streamFactory->createStream($body));
-
-        try {
             $response = $this->httpClient->sendRequest($request);
             $status = $response->getStatusCode();
             if ($status === 401) {
@@ -106,9 +96,10 @@ final class BatchingEventTransport implements EventTransport
             } elseif ($status < 200 || $status >= 300) {
                 $this->logger->warning('[Traffical] Event batch returned non-2xx', ['status' => $status]);
             }
-        } catch (ClientExceptionInterface $e) {
+        } catch (\Throwable $e) {
             // Fire-and-forget: log and drop. The host request must not fail
-            // because analytics delivery failed.
+            // because analytics delivery failed. An API key with a line break
+            // ends up here too: the PSR-7 library refuses it as a header.
             $this->logger->warning('[Traffical] Event batch delivery failed', ['error' => $e->getMessage()]);
         }
     }
@@ -116,5 +107,18 @@ final class BatchingEventTransport implements EventTransport
     public function pendingCount(): int
     {
         return count($this->queue);
+    }
+
+    /**
+     * Encodes the events one by one, so that a value without a JSON form (S11)
+     * only affects the event it is in.
+     *
+     * @param list<TrackableEvent> $events
+     */
+    private function encodeBatch(array $events): string
+    {
+        $encoded = array_map(fn (TrackableEvent $e): string => Json::encode($e->toArray(), $this->logger), $events);
+
+        return '{"events":[' . implode(',', $encoded) . ']}';
     }
 }

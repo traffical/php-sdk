@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Traffical\Dedup;
 
 use Psr\SimpleCache\CacheInterface;
-use Psr\SimpleCache\InvalidArgumentException;
 
 /**
  * PSR-16-backed assignment dedup for cross-request deduplication under
@@ -31,7 +30,7 @@ final class CachedAssignmentLoggerDedup implements AssignmentDedupStrategy
                 return false;
             }
             $this->cache->set($cacheKey, 1, $this->ttlSeconds);
-        } catch (InvalidArgumentException) {
+        } catch (\Throwable) {
             // On cache errors, fail open (emit) rather than dropping data.
             return true;
         }

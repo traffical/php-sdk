@@ -28,16 +28,27 @@ final class BundleAllocation
 
     /**
      * @param array<string, mixed> $data
+     *
+     * @throws MalformedBundleException when the bucket range or the overrides
+     *     have the wrong type
      */
     public static function fromArray(array $data): self
     {
         $range = Json::arr($data, 'bucketRange');
-        $start = isset($range[0]) && is_numeric($range[0]) ? (int) $range[0] : 0;
-        $end = isset($range[1]) && is_numeric($range[1]) ? (int) $range[1] : 0;
+        $start = Json::exactInt($range[0] ?? null);
+        $end = Json::exactInt($range[1] ?? null);
+        if ($start === null || $end === null || count($range) !== 2) {
+            // Never guess a bound: that moves units to another allocation.
+            throw new MalformedBundleException('allocations[].bucketRange is not a pair of integers');
+        }
+
+        $overrides = $data['overrides'] ?? [];
+        // PHP decodes an empty JSON object to an empty list.
+        if (!is_array($overrides) || ($overrides !== [] && array_is_list($overrides))) {
+            throw new MalformedBundleException('allocations[].overrides is not an object');
+        }
 
         /** @var array<string, mixed> $overrides */
-        $overrides = Json::arr($data, 'overrides');
-
         return new self(
             id: Json::strOrNull($data, 'id'),
             name: Json::str($data, 'name'),

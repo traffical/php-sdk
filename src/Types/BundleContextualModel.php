@@ -35,6 +35,24 @@ final class BundleContextualModel
     }
 
     /**
+     * Returns null if a number that the scoring needs is absent or not finite
+     * (S11). The policy then resolves by bucket, as it does without a model. A
+     * made-up temperature would concentrate the traffic on one allocation.
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function tryFromArray(array $data): ?self
+    {
+        foreach (['gamma', 'actionProbabilityFloor', 'defaultAllocationScore'] as $field) {
+            if (Json::floatOrNull($data, $field) === null) {
+                return null;
+            }
+        }
+
+        return self::fromArray($data);
+    }
+
+    /**
      * @param array<string, mixed> $data
      */
     public static function fromArray(array $data): self

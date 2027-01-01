@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Traffical\Types;
 
+use Traffical\Support\Json;
+
 /**
  * Hashing configuration in the bundle.
  */
@@ -20,30 +22,29 @@ final class BundleHashingConfig
     /**
      * @param array{unitKey?: mixed, bucketCount?: mixed} $data
      *
-     * @throws MalformedBundleException when the hashing config is unusable (S8):
-     *     a missing/empty unitKey or a bucketCount below 1 would make bucketing
-     *     non-deterministic or divide by zero.
+     * @throws MalformedBundleException when the hashing config is unusable (S8,
+     *     S11): a missing/empty unitKey, or a bucketCount that is not an integer
+     *     in [1, 2^31 - 1]. Bucketing would be non-deterministic or overflow.
      */
     public static function fromArray(array $data): self
     {
         $unitKey = $data['unitKey'] ?? null;
-        if (!is_string($unitKey) || trim($unitKey) === '') {
-            throw new MalformedBundleException('hashing.unitKey is missing or empty');
+        if (!is_string($unitKey)) {
+            throw new MalformedBundleException('hashing.unitKey is missing or not a string');
         }
 
-        $rawBucketCount = $data['bucketCount'] ?? null;
-        if (!is_int($rawBucketCount) && !is_float($rawBucketCount)) {
-            throw new MalformedBundleException('hashing.bucketCount is missing or non-numeric');
-        }
-        $bucketCount = (int) $rawBucketCount;
-        if ($bucketCount < 1) {
-            throw new MalformedBundleException("hashing.bucketCount must be >= 1, got {$bucketCount}");
+        $bucketCount = Json::exactInt($data['bucketCount'] ?? null);
+        if ($bucketCount === null) {
+            throw new MalformedBundleException('hashing.bucketCount is missing or not an integer');
         }
 
-        return new self(
+        $hashing = new self(
             unitKey: $unitKey,
             bucketCount: $bucketCount,
         );
+        BundleValidator::validateHashing($hashing);
+
+        return $hashing;
     }
 
     /**

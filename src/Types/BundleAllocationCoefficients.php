@@ -27,16 +27,17 @@ final class BundleAllocationCoefficients
      */
     public static function fromArray(array $data): self
     {
+        // S11: a coefficient without its numbers is absent and adds nothing.
         $numeric = [];
         foreach (Json::arr($data, 'numeric') as $c) {
-            if (is_array($c)) {
+            if (is_array($c) && self::hasNumbers($c, ['coef', 'missing'])) {
                 $numeric[] = BundleNumericCoefficient::fromArray($c);
             }
         }
 
         $categorical = [];
         foreach (Json::arr($data, 'categorical') as $c) {
-            if (is_array($c)) {
+            if (is_array($c) && self::hasNumbers($c, ['missing'])) {
                 $categorical[] = BundleCategoricalCoefficient::fromArray($c);
             }
         }
@@ -46,5 +47,20 @@ final class BundleAllocationCoefficients
             numeric: $numeric,
             categorical: $categorical,
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @param list<string> $fields
+     */
+    private static function hasNumbers(array $data, array $fields): bool
+    {
+        foreach ($fields as $field) {
+            if (Json::floatOrNull($data, $field) === null) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

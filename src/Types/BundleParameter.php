@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Traffical\Types;
 
+use Traffical\Support\Json;
+
 /**
  * Parameter definition in the bundle.
  */
@@ -24,16 +26,22 @@ final class BundleParameter
     }
 
     /**
-     * @param array{key: string, type: string, default: mixed, layerId: string, namespace?: string} $data
+     * @param array<string, mixed> $data
+     *
+     * @throws MalformedBundleException when there is no default
      */
     public static function fromArray(array $data): self
     {
+        if (!array_key_exists('default', $data)) {
+            throw new MalformedBundleException('parameters[].default is missing');
+        }
+
         return new self(
-            key: $data['key'],
-            type: $data['type'],
+            key: Json::str($data, 'key'),
+            type: Json::str($data, 'type'),
             default: $data['default'],
-            layerId: $data['layerId'],
-            namespace: $data['namespace'] ?? '',
+            layerId: Json::str($data, 'layerId'),
+            namespace: Json::str($data, 'namespace'),
         );
     }
 

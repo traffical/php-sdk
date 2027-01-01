@@ -36,45 +36,53 @@ final class BundlePolicy
 
     /**
      * @param array<string, mixed> $data
+     *
+     * @throws MalformedBundleException when a field has the wrong type
      */
     public static function fromArray(array $data): self
     {
-        /** @var list<array<string, mixed>> $allocations */
-        $allocations = $data['allocations'] ?? [];
-        /** @var list<array{field: string, op: string, value?: mixed, values?: list<mixed>}> $conditions */
-        $conditions = $data['conditions'] ?? [];
-
-        $eligible = null;
-        if (isset($data['eligibleBucketRange']) && is_array($data['eligibleBucketRange'])) {
-            /** @var array{start: int|float, end: int|float} $ebr */
-            $ebr = $data['eligibleBucketRange'];
-            $eligible = ['start' => (int) $ebr['start'], 'end' => (int) $ebr['end']];
-        }
-
         return new self(
             id: Json::str($data, 'id'),
+            // Only "running" is active, so an unknown state is inactive (S11).
             state: Json::str($data, 'state', 'draft'),
             kind: Json::str($data, 'kind', 'static'),
             allocations: array_map(
-                static fn (array $a): BundleAllocation => BundleAllocation::fromArray($a),
-                $allocations,
+                BundleAllocation::fromArray(...),
+                BundleValidator::objects($data['allocations'] ?? null, 'policies[].allocations'),
             ),
             conditions: array_map(
-                static fn (array $c): BundleCondition => BundleCondition::fromArray($c),
-                $conditions,
+                BundleCondition::fromArray(...),
+                BundleValidator::objects($data['conditions'] ?? [], 'policies[].conditions'),
             ),
             stateVersion: Json::strOrNull($data, 'stateVersion'),
             contextLogging: isset($data['contextLogging']) && is_array($data['contextLogging'])
                 ? BundleContextLogging::fromArray($data['contextLogging'])
                 : null,
             contextualModel: isset($data['contextualModel']) && is_array($data['contextualModel'])
-                ? BundleContextualModel::fromArray($data['contextualModel'])
+                ? BundleContextualModel::tryFromArray($data['contextualModel'])
                 : null,
             entityConfig: isset($data['entityConfig']) && is_array($data['entityConfig'])
                 ? EntityConfig::fromArray($data['entityConfig'])
                 : null,
-            eligibleBucketRange: $eligible,
+            eligibleBucketRange: self::eligibleBucketRange($data['eligibleBucketRange'] ?? null),
             key: Json::strOrNull($data, 'key'),
         );
+    }
+
+    /**
+     * Bundles carry `{start, end}`. The schema describes `[start, end]`. A range
+     * without two integers is absent.
+     *
+     * @return array{start: int, end: int}|null
+     */
+    private static function eligibleBucketRange(mixed $range): ?array
+    {
+        if (!is_array($range)) {
+            return null;
+        }
+        $start = Json::exactInt($range['start'] ?? $range[0] ?? null);
+        $end = Json::exactInt($range['end'] ?? $range[1] ?? null);
+
+        return $start !== null && $end !== null ? ['start' => $start, 'end' => $end] : null;
     }
 }
