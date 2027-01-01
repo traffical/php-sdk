@@ -1,6 +1,6 @@
 {
     "name": "traffical/sdk",
-    "description": "Traffical PHP SDK — deterministic feature flags, experiments, and warehouse-native experimentation. Conformance-tested against the language-agnostic Traffical SDK spec.",
+    "description": "Official PHP SDK for Traffical: feature flags, A/B tests and adaptive optimization, evaluated locally with no network call per decision. Includes Laravel and Symfony integrations.",
     "type": "library",
     "keywords": [
         "feature-flags",
