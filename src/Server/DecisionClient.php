@@ -13,6 +13,8 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Traffical\Http\HttpClientFactory;
+use Traffical\Support\ApiKeyRedactor;
+use Traffical\Support\Json;
 use Traffical\Types\ServerResolveResponse;
 
 /**
@@ -60,46 +62,40 @@ final class DecisionClient
         }
 
         try {
-            $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        } catch (JsonException $e) {
-            $this->logger->warning('[Traffical] Failed to encode resolve request', ['error' => $e->getMessage()]);
-
-            return null;
-        }
-
-        $request = $this->requestFactory
-            ->createRequest('POST', rtrim($this->baseUrl, '/') . '/v1/resolve')
-            ->withHeader('Content-Type', 'application/json')
-            ->withHeader('Authorization', 'Bearer ' . $this->apiKey)
-            ->withHeader('X-Org-Id', $this->orgId)
-            ->withHeader('X-Project-Id', $this->projectId)
-            ->withHeader('X-Env', $this->env)
-            ->withBody($this->streamFactory->createStream($body));
-
-        try {
+            $request = $this->requestFactory
+                ->createRequest('POST', rtrim($this->baseUrl, '/') . '/v1/resolve')
+                ->withHeader('Content-Type', 'application/json')
+                ->withHeader('Authorization', 'Bearer ' . $this->apiKey)
+                ->withHeader('X-Org-Id', $this->orgId)
+                ->withHeader('X-Project-Id', $this->projectId)
+                ->withHeader('X-Env', $this->env)
+                ->withBody($this->streamFactory->createStream(Json::encode($payload, $this->logger)));
             $response = $this->httpClient->sendRequest($request);
-        } catch (ClientExceptionInterface $e) {
-            $this->logger->warning('[Traffical] Resolve request failed', ['error' => $e->getMessage()]);
 
-            return null;
-        }
+            $status = $response->getStatusCode();
+            if ($status < 200 || $status >= 300) {
+                $this->logger->warning('[Traffical] Resolve returned non-2xx', ['status' => $status]);
 
-        $status = $response->getStatusCode();
-        if ($status < 200 || $status >= 300) {
-            $this->logger->warning('[Traffical] Resolve returned non-2xx', ['status' => $status]);
+                return null;
+            }
 
-            return null;
-        }
-
-        try {
             /** @var array<string, mixed> $data */
             $data = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+
+            return ServerResolveResponse::fromArray($data);
         } catch (JsonException $e) {
             $this->logger->warning('[Traffical] Resolve response was not valid JSON', ['error' => $e->getMessage()]);
-
-            return null;
+        } catch (ClientExceptionInterface $e) {
+            $this->logger->warning('[Traffical] Resolve request failed', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
+        } catch (\Throwable $e) {
+            // For instance JSON of another shape, or an API key with a line break.
+            $this->logger->warning('[Traffical] Could not resolve on the server', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         }
 
-        return ServerResolveResponse::fromArray($data);
+        return null;
     }
 }

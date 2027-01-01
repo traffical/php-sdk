@@ -89,7 +89,7 @@ final class LayerResolution
     {
         return new self(
             layerId: Json::str($data, 'layerId'),
-            bucket: Json::int($data, 'bucket'),
+            bucket: Json::int($data, 'bucket', -1),
             policyId: Json::strOrNull($data, 'policyId'),
             policyKey: Json::strOrNull($data, 'policyKey'),
             allocationId: Json::strOrNull($data, 'allocationId'),

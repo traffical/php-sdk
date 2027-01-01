@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Traffical\Config;
 
+use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
-use Psr\SimpleCache\InvalidArgumentException;
+use Traffical\Types\BundleValidator;
 use Traffical\Types\ConfigBundle;
+use Traffical\Types\MalformedBundleException;
 
 /**
  * Wraps another {@see ConfigSource} with a PSR-16 shared cache keyed by
@@ -27,31 +29,70 @@ final class CachedConfigSource implements ConfigSource
         /** Cache TTL in seconds before the inner source is consulted again. */
         private readonly int $ttlSeconds = 30,
         string $keyPrefix = 'traffical:config:',
+        private readonly ?LoggerInterface $logger = null,
     ) {
         $this->cacheKey = $this->normalizeKey($keyPrefix . $projectId . ':' . $env);
     }
 
     public function load(): ?ConfigBundle
     {
-        try {
-            $cached = $this->cache->get($this->cacheKey);
-            if ($cached instanceof ConfigBundle) {
-                return $cached;
-            }
-        } catch (InvalidArgumentException) {
-            // Fall through to a fresh load on a malformed key.
+        $cached = $this->loadCached();
+        if ($cached !== null) {
+            return $cached;
         }
 
         $bundle = $this->inner->load();
         if ($bundle !== null) {
             try {
-                $this->cache->set($this->cacheKey, $bundle, $this->ttlSeconds);
-            } catch (InvalidArgumentException) {
-                // Ignore cache write failures; the bundle is still returned.
+                $this->cache->set($this->cacheKey, $bundle, $this->ttlSeconds());
+            } catch (\Throwable $e) {
+                // The bundle is still returned.
+                $this->logger?->warning('[Traffical] Could not cache the config', ['error' => $e->getMessage()]);
             }
         }
 
         return $bundle;
+    }
+
+    /**
+     * Returns the cached bundle if it is usable. Otherwise deletes it (S11), so
+     * that it does not fail again in the next request. What a shared cache
+     * returns may have been written by another version of the SDK.
+     */
+    private function loadCached(): ?ConfigBundle
+    {
+        try {
+            $cached = $this->cache->get($this->cacheKey);
+            if ($cached === null) {
+                return null;
+            }
+            if (!$cached instanceof ConfigBundle) {
+                throw new MalformedBundleException('not a config bundle but ' . get_debug_type($cached));
+            }
+            BundleValidator::validate($cached);
+
+            return $cached;
+        } catch (\Throwable $e) {
+            $this->logger?->warning('[Traffical] Discarding unusable cached config', ['error' => $e->getMessage()]);
+        }
+
+        try {
+            $this->cache->delete($this->cacheKey);
+        } catch (\Throwable) {
+            // The cache itself does not work.
+        }
+
+        return null;
+    }
+
+    /**
+     * The server can suggest another TTL than the configured one.
+     */
+    private function ttlSeconds(): int
+    {
+        $suggestedMs = $this->inner instanceof HttpConfigSource ? $this->inner->suggestedRefreshMs() : null;
+
+        return $suggestedMs !== null ? intdiv($suggestedMs, 1000) : $this->ttlSeconds;
     }
 
     /**

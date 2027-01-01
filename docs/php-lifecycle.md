@@ -54,8 +54,9 @@ $options = new ClientOptions(/* ... */, cache: $psr16Cache);
 ```
 
 The `CachedConfigSource` keys the bundle by `projectId:env` and refreshes lazily on a TTL
-(`refreshIntervalMs`, default 60s), so workers share one bundle rather than fetching per request. The same
-shared cache can back cross-request assignment-logger deduplication.
+(`refreshIntervalMs`, default 60s, unless the server suggests another one), so workers share one bundle
+rather than fetching per request. The same shared cache can back cross-request assignment-logger
+deduplication.
 
 ## Disabling events entirely
 

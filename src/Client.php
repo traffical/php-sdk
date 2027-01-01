@@ -22,15 +22,20 @@ use Traffical\Plugins\Plugin;
 use Traffical\Plugins\PluginHost;
 use Traffical\Plugins\PluginManager;
 use Traffical\Server\DecisionClient;
+use Traffical\Support\Json;
+use Traffical\Support\SafeLogger;
 use Traffical\Transport\BatchingEventTransport;
 use Traffical\Transport\EventTransport;
 use Traffical\Transport\NullEventTransport;
 use Traffical\Types\AssignmentLogEntry;
 use Traffical\Types\AssignmentType;
+use Traffical\Types\BundleValidator;
 use Traffical\Types\ConfigBundle;
 use Traffical\Types\DecisionEvent;
+use Traffical\Types\DecisionMetadata;
 use Traffical\Types\DecisionResult;
 use Traffical\Types\ExposureEvent;
+use Traffical\Types\MalformedBundleException;
 use Traffical\Types\ServerResolveResponse;
 use Traffical\Types\TrackAttribution;
 use Traffical\Types\TrackEvent;
@@ -48,6 +53,7 @@ use Traffical\Warehouse\AssignmentLogger;
 final class Client implements PluginHost
 {
     private const DECISION_CACHE_MAX = 1000;
+    private const SERVER_CACHE_MAX = 1000;
 
     private readonly LoggerInterface $logger;
     private readonly IdGenerator $ids;
@@ -73,7 +79,7 @@ final class Client implements PluginHost
     public function __construct(
         private readonly ClientOptions $options,
     ) {
-        $this->logger = $options->logger ?? new NullLogger();
+        $this->logger = new SafeLogger($options->logger ?? new NullLogger());
         $this->ids = new IdGenerator($options->clock);
         $this->plugins = new PluginManager($this->logger);
         foreach ($options->plugins as $plugin) {
@@ -90,9 +96,7 @@ final class Client implements PluginHost
         $this->configSource = $options->evaluationMode === 'server' ? null : $this->buildConfigSource();
         $this->decisionClient = $options->evaluationMode === 'server' ? $this->buildDecisionClient() : null;
 
-        if ($options->localConfig !== null) {
-            $this->bundle = $options->localConfig;
-        }
+        $this->bundle = $this->validBundle($options->localConfig, 'localConfig');
 
         $this->plugins->runInitialize($this);
         $this->registerShutdownFlush();
@@ -115,13 +119,14 @@ final class Client implements PluginHost
      */
     public function getParams(array $context, array $defaults): array
     {
-        if ($this->options->evaluationMode === 'server') {
-            $resp = $this->serverResolve($context);
+        try {
+            $resp = $this->options->evaluationMode === 'server' ? $this->serverResolve($context) : null;
             $params = $resp !== null
                 ? $this->mergeServerAssignments($defaults, $resp->assignments)
                 : ResolutionEngine::resolveParameters($this->getBundle(), $context, $defaults);
-        } else {
-            $params = ResolutionEngine::resolveParameters($this->getBundle(), $context, $defaults);
+        } catch (\Throwable $e) {
+            $this->logContained('getParams', $e);
+            $params = $defaults;
         }
 
         $this->plugins->runResolve($params);
@@ -137,31 +142,32 @@ final class Client implements PluginHost
      */
     public function decide(array $context, array $defaults): DecisionResult
     {
-        $context = $this->plugins->runBeforeDecision($context);
-        $start = microtime(true);
-        $timestamp = $this->nowIso();
-
-        if ($this->options->evaluationMode === 'server') {
-            $resp = $this->serverResolve($context);
-            if ($resp !== null) {
-                $decision = new DecisionResult(
+        try {
+            $context = $this->plugins->runBeforeDecision($context);
+            $start = microtime(true);
+            $timestamp = $this->nowIso();
+            $resp = $this->options->evaluationMode === 'server' ? $this->serverResolve($context) : null;
+            $decision = $resp !== null
+                ? new DecisionResult(
                     decisionId: $resp->decisionId,
                     assignments: $this->mergeServerAssignments($defaults, $resp->assignments),
                     // Snapshot the state version this resolve response was
                     // evaluated against; events stamp from the snapshot.
                     metadata: $resp->metadata->withConfigVersion($resp->stateVersion),
-                );
-            } else {
-                $decision = $this->decideLocally($context, $defaults, $timestamp);
-            }
-        } else {
-            $decision = $this->decideLocally($context, $defaults, $timestamp);
+                )
+                : $this->decideLocally($context, $defaults, $timestamp);
+        } catch (\Throwable $e) {
+            $this->logContained('decide', $e);
+
+            // Without a unit key, nothing is tracked for it.
+            return new DecisionResult('', $defaults, new DecisionMetadata('', '', []));
         }
 
         $this->cacheDecision($decision);
 
         if ($this->options->trackDecisions) {
-            $this->trackDecision($decision, (microtime(true) - $start) * 1000, array_keys($defaults));
+            $latencyMs = (microtime(true) - $start) * 1000;
+            $this->contain('decision event', fn () => $this->trackDecision($decision, $latencyMs, array_keys($defaults)));
         }
 
         $this->emitAssignmentLogEntries($decision, AssignmentType::Decision);
@@ -174,6 +180,11 @@ final class Client implements PluginHost
      * Tracks an exposure event for a decision.
      */
     public function trackExposure(DecisionResult $decision): void
+    {
+        $this->contain('trackExposure', fn () => $this->sendExposure($decision));
+    }
+
+    private function sendExposure(DecisionResult $decision): void
     {
         $unitKey = $decision->metadata->unitKeyValue;
         if ($unitKey === '') {
@@ -244,11 +255,17 @@ final class Client implements PluginHost
      */
     public function track(string $event, ?array $properties = null, ?TrackOptions $options = null): void
     {
+        $this->contain('track', fn () => $this->sendTrack($event, $properties, $options ?? new TrackOptions()));
+    }
+
+    /**
+     * @param array<string, mixed>|null $properties
+     */
+    private function sendTrack(string $event, ?array $properties, TrackOptions $options): void
+    {
         if ($this->options->disableCloudEvents) {
             return;
         }
-
-        $options ??= new TrackOptions();
 
         // Explicit options.value wins; otherwise fall back to a numeric
         // properties['value'] for backward-compatible ergonomics.
@@ -296,7 +313,7 @@ final class Client implements PluginHost
      */
     public function flushEvents(): void
     {
-        $this->transport->flush();
+        $this->contain('flushEvents', fn () => $this->transport->flush());
     }
 
     /**
@@ -389,7 +406,8 @@ final class Client implements PluginHost
 
     private function emitAssignmentLogEntries(DecisionResult $decision, AssignmentType $type): void
     {
-        if ($this->assignmentLogger === null) {
+        $logger = $this->assignmentLogger;
+        if ($logger === null) {
             return;
         }
         $unitKey = $decision->metadata->unitKeyValue;
@@ -411,7 +429,7 @@ final class Client implements PluginHost
                 }
             }
 
-            $this->assignmentLogger->log(new AssignmentLogEntry(
+            $entry = new AssignmentLogEntry(
                 unitKey: $unitKey,
                 policyId: $layer->policyId,
                 allocationName: $layer->allocationName,
@@ -434,7 +452,10 @@ final class Client implements PluginHost
                 probability: $layer->probability,
                 modelVersion: $layer->modelVersion,
                 configVersion: $configVersion,
-            ));
+            );
+            // The application's own code. An entry that fails costs neither the
+            // decision nor the other entries.
+            $this->contain('assignment logger', fn () => $logger->log($entry));
         }
     }
 
@@ -482,23 +503,72 @@ final class Client implements PluginHost
         $this->bundleLoaded = true;
 
         // S8 fail-open: a config source MUST never crash decide()/getParams().
-        // Sources already discard malformed bundles internally; this is a final
-        // guard for a custom ConfigSource that throws — degrade to localConfig.
+        // The SDK's own sources already discard malformed bundles internally;
+        // this is a final guard for a custom ConfigSource that throws or builds
+        // its own bundle. Keep the last good one, which is localConfig at first.
         try {
             $loaded = $this->configSource?->load();
+            if ($this->options->configSource !== null) {
+                $loaded = $this->validBundle($loaded, 'config source');
+            }
         } catch (\Throwable $e) {
-            $this->logger->warning('[Traffical] Config source threw; failing open to localConfig', [
+            $this->logger->warning('[Traffical] Config source threw; keeping the last good config', [
                 'error' => $e->getMessage(),
             ]);
             $loaded = null;
         }
-        $this->bundle = $loaded ?? $this->options->localConfig;
+        $this->bundle = $loaded ?? $this->bundle;
 
         if ($this->bundle !== null) {
             $this->plugins->runConfigUpdate($this->bundle);
         }
 
         return $this->bundle;
+    }
+
+    /**
+     * Returns the bundle if it is safe to resolve (S8, S11).
+     */
+    private function validBundle(?ConfigBundle $bundle, string $origin): ?ConfigBundle
+    {
+        if ($bundle === null) {
+            return null;
+        }
+
+        try {
+            BundleValidator::validate($bundle);
+
+            return $bundle;
+        } catch (MalformedBundleException $e) {
+            $this->logger->warning('[Traffical] Discarding malformed config bundle', [
+                'origin' => $origin,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Runs something whose failure must not reach the application (S11).
+     *
+     * @param \Closure(): void $run
+     */
+    private function contain(string $what, \Closure $run): void
+    {
+        try {
+            $run();
+        } catch (\Throwable $e) {
+            $this->logContained($what, $e);
+        }
+    }
+
+    private function logContained(string $what, \Throwable $e): void
+    {
+        $this->logger->error("[Traffical] Contained an error in {$what}", [
+            'error' => $e->getMessage(),
+            'exception' => $e,
+        ]);
     }
 
     /**
@@ -509,13 +579,18 @@ final class Client implements PluginHost
         if ($this->decisionClient === null) {
             return null;
         }
-        $key = md5((string) json_encode($context));
+        // The same encoding as the request: one key for all contexts that have
+        // no strict JSON form would hand out the assignments of another unit.
+        $key = md5(Json::encode($context));
         if (isset($this->serverCache[$key])) {
             return $this->serverCache[$key];
         }
 
         $resp = $this->decisionClient->resolve($context);
         if ($resp !== null) {
+            if (count($this->serverCache) >= self::SERVER_CACHE_MAX) {
+                unset($this->serverCache[array_key_first($this->serverCache)]);
+            }
             $this->serverCache[$key] = $resp;
             $this->lastServerResponse = $resp;
         }
@@ -532,7 +607,8 @@ final class Client implements PluginHost
     {
         $result = $defaults;
         foreach ($serverAssignments as $key => $value) {
-            if (array_key_exists($key, $result)) {
+            // S11: a number that is not finite is absent.
+            if (array_key_exists($key, $result) && !(is_float($value) && !is_finite($value))) {
                 $result[$key] = $value;
             }
         }
@@ -634,6 +710,7 @@ final class Client implements PluginHost
                 projectId: $this->options->projectId,
                 env: $this->options->env,
                 ttlSeconds: max(1, intdiv($this->options->refreshIntervalMs, 1000)),
+                logger: $this->logger,
             );
         }
 

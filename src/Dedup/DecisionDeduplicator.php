@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Traffical\Dedup;
 
 use Traffical\Engine\Strings;
+use Traffical\Support\Json;
 use Traffical\Types\DecisionMetadata;
 use Traffical\Types\DecisionResult;
 use Traffical\Types\LayerResolution;
@@ -90,7 +91,7 @@ final class DecisionDeduplicator
         foreach ($keys as $key) {
             $value = $assignments[$key];
             $valueStr = is_array($value)
-                ? (string) json_encode($value)
+                ? Json::encode($value)
                 : self::scalarToString($value);
             $parts[] = $key . '=' . $valueStr;
         }
@@ -195,6 +196,9 @@ final class DecisionDeduplicator
         }
         if ($value === null) {
             return 'null';
+        }
+        if (is_float($value) && !is_finite($value)) {
+            return Strings::jsString($value); // Casting NAN to a string raises a warning.
         }
         if (is_scalar($value)) {
             return (string) $value;

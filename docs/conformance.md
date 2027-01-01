@@ -17,6 +17,9 @@ must reproduce exactly. This guarantees a unit buckets into the same allocation 
   and validates real SDK-emitted decision/exposure/track payloads against
   `events.schema.json`; `ExposureShapeConformanceTest.php` runs the S4
   `exposure_shape.json` vectors.
+- `tests/Conformance/HostileBundlesTest.php` runs the S11 `hostile_bundles.json`
+  vectors. `tests/Integration/HostSafetyTest.php` covers the S11 rules that have
+  no vectors.
 
 ```bash
 git submodule update --init --recursive
@@ -30,7 +33,7 @@ composer conformance
 | `bundle_basic` | Layered bucket-based resolution + caller/bundle defaults fallback |
 | `bundle_conditions` | Condition operators + nested dot-path access + AND semantics |
 | `bundle_conditions_omitted` | **S5** — a relational op with an omitted `value` never matches |
-| `bundle_conditions_flat_dotted_key` | Field lookup — literal flat key (`"url.pathname"`) first, then nested dot-path; flat wins when both are present (skipped until the submodule pin advances past 0.8.0) |
+| `bundle_conditions_flat_dotted_key` | Field lookup — literal flat key (`"url.pathname"`) first, then nested dot-path; flat wins when both are present |
 | `bundle_edge_policies` | Per-entity edge resolution (caller→bundle→policy priority) |
 | `bundle_contextual` | Contextual-bandit scoring (`softmax`, action-probability floor) |
 | `bundle_contextual_boundary` | Near-gridline softmax cases — detects cross-language `exp()` drift |
@@ -42,6 +45,7 @@ composer conformance
 | `bundle_unicode` | SHA-256 v2 hashing over **UTF-8 bytes** (non-ASCII unit keys and layer IDs) |
 | `events_conformance` | Event payloads validate against `events.schema.json` (propensity, configVersion) |
 | `exposure_shape` | **S4** — single exposure event, filtered layers, session dedup |
+| `hostile_bundles` | **S11** — malformed bundles are rejected as a whole, refresh hints are clamped, dynamic allocation counts are bounded; nothing reaches the host as an exception or warning |
 
 ## Hashing domain
 

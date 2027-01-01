@@ -187,7 +187,7 @@ with the fluent `with*()` methods (each returns a new instance):
 | `orgId`, `projectId`, `env`, `apiKey` | — | Required scoping + auth |
 | `baseUrl` | `https://sdk.traffical.io` | Control-plane base URL |
 | `localConfig` | `null` | Bootstrap/offline `ConfigBundle` |
-| `refreshIntervalMs` | `60000` | Cached bundle TTL |
+| `refreshIntervalMs` | `60000` | Cached bundle TTL, unless the server suggests another one |
 | `evaluationMode` | `bundle` | `bundle` (local) or `server` |
 | `assignmentLogger` | `null` | BYO warehouse logger (callable or `AssignmentLogger`) |
 | `disableCloudEvents` | `false` | Stop sending events to Traffical |

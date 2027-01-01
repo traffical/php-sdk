@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Traffical\Types;
 
+use Traffical\Support\Json;
+
 /**
  * Layer definition in the bundle.
  */
@@ -32,7 +34,9 @@ final class BundleLayer
     }
 
     /**
-     * @param array{id: string, policies?: list<array<string, mixed>>, unitKey?: string} $data
+     * @param array<string, mixed> $data
+     *
+     * @throws MalformedBundleException when a field has the wrong type
      */
     public static function fromArray(array $data): self
     {
@@ -40,14 +44,17 @@ final class BundleLayer
         // throw). We null the override AND flag it invalid so the layer is
         // skipped rather than silently falling back to the project unit key.
         $rawOverride = $data['unitKey'] ?? null;
-        $invalidOverride = is_string($rawOverride) && trim($rawOverride) === '';
-        $unitKey = (is_string($rawOverride) && !$invalidOverride) ? $rawOverride : null;
+        if ($rawOverride !== null && !is_string($rawOverride)) {
+            throw new MalformedBundleException('layers[].unitKey is not a string');
+        }
+        $invalidOverride = $rawOverride !== null && trim($rawOverride) === '';
+        $unitKey = $invalidOverride ? null : $rawOverride;
 
         return new self(
-            id: $data['id'],
+            id: Json::str($data, 'id'),
             policies: array_map(
-                static fn (array $p): BundlePolicy => BundlePolicy::fromArray($p),
-                $data['policies'] ?? [],
+                BundlePolicy::fromArray(...),
+                BundleValidator::objects($data['policies'] ?? null, 'layers[].policies'),
             ),
             unitKey: $unitKey,
             invalidUnitKeyOverride: $invalidOverride,

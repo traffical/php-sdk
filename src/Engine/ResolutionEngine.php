@@ -20,6 +20,9 @@ use Traffical\Types\LayerResolution;
  */
 final class ResolutionEngine
 {
+    /** Bounds the memory that one context value can make the SDK allocate (S11). */
+    private const MAX_DYNAMIC_ALLOCATIONS = 10_000;
+
     /**
      * Resolves parameters with required defaults as fallback.
      *
@@ -116,7 +119,7 @@ final class ResolutionEngine
             if (!isset($requestedKeys[$param->key])) {
                 continue;
             }
-            if (array_key_exists($param->key, $assignments)) {
+            if (array_key_exists($param->key, $assignments) && self::isUsable($param->default)) {
                 $assignments[$param->key] = $param->default;
             }
             $paramsByLayer[$param->layerId][] = $param;
@@ -316,10 +319,19 @@ final class ResolutionEngine
     private static function applyOverrides(array &$assignments, array $overrides): void
     {
         foreach ($overrides as $key => $value) {
-            if (array_key_exists($key, $assignments)) {
+            if (array_key_exists($key, $assignments) && self::isUsable($value)) {
                 $assignments[$key] = $value;
             }
         }
+    }
+
+    /**
+     * S11: a number that is not finite is absent, so the value it would have
+     * replaced stays.
+     */
+    private static function isUsable(mixed $value): bool
+    {
+        return !is_float($value) || is_finite($value);
     }
 
     /**
@@ -348,7 +360,8 @@ final class ResolutionEngine
         if ($entityConfig->dynamicAllocations !== null) {
             $countKey = $entityConfig->dynamicAllocations['countKey'];
             $count = $context[$countKey] ?? null;
-            if (!(is_int($count) || is_float($count)) || $count <= 0) {
+            // Written so that NAN fails it. In range, the cast rounds down.
+            if (!(is_int($count) || is_float($count)) || !($count >= 1 && $count < self::MAX_DYNAMIC_ALLOCATIONS + 1)) {
                 return null;
             }
             $allocationCount = (int) $count;

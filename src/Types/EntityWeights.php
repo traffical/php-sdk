@@ -28,7 +28,14 @@ final class EntityWeights
     {
         $weights = [];
         foreach (Json::arr($data, 'weights') as $w) {
-            $weights[] = is_numeric($w) ? (float) $w : 0.0;
+            $number = Json::number($w);
+            if ($number === null) {
+                // S11: without this weight the others are not a distribution.
+                // No weights means the global or uniform ones apply.
+                $weights = [];
+                break;
+            }
+            $weights[] = (float) $number;
         }
 
         return new self(
