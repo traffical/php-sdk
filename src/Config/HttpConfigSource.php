@@ -12,6 +12,7 @@ use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Traffical\Http\HttpClientFactory;
+use Traffical\Support\ApiKeyRedactor;
 use Traffical\Support\RefreshHint;
 use Traffical\Types\ConfigBundle;
 use Traffical\Types\MalformedBundleException;
@@ -53,7 +54,9 @@ final class HttpConfigSource implements ConfigSource
         try {
             return $this->fetch();
         } catch (ClientExceptionInterface $e) {
-            $this->logger->warning('[Traffical] Config fetch failed', ['error' => $e->getMessage()]);
+            $this->logger->warning('[Traffical] Config fetch failed', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         } catch (JsonException $e) {
             $this->logger->warning('[Traffical] Config response was not valid JSON', ['error' => $e->getMessage()]);
         } catch (MalformedBundleException $e) {
@@ -63,7 +66,9 @@ final class HttpConfigSource implements ConfigSource
         } catch (\Throwable $e) {
             // For instance an API key with a line break: the PSR-7 library
             // refuses it as a header.
-            $this->logger->warning('[Traffical] Could not load the config', ['error' => $e->getMessage()]);
+            $this->logger->warning('[Traffical] Could not load the config', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         }
 
         return $this->lastBundle;

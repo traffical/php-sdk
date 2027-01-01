@@ -13,6 +13,7 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Traffical\Http\HttpClientFactory;
+use Traffical\Support\ApiKeyRedactor;
 use Traffical\Support\Json;
 use Traffical\Types\ServerResolveResponse;
 
@@ -85,10 +86,14 @@ final class DecisionClient
         } catch (JsonException $e) {
             $this->logger->warning('[Traffical] Resolve response was not valid JSON', ['error' => $e->getMessage()]);
         } catch (ClientExceptionInterface $e) {
-            $this->logger->warning('[Traffical] Resolve request failed', ['error' => $e->getMessage()]);
+            $this->logger->warning('[Traffical] Resolve request failed', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         } catch (\Throwable $e) {
             // For instance JSON of another shape, or an API key with a line break.
-            $this->logger->warning('[Traffical] Could not resolve on the server', ['error' => $e->getMessage()]);
+            $this->logger->warning('[Traffical] Could not resolve on the server', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         }
 
         return null;

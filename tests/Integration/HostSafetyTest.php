@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Traffical\Tests\Integration;
 
+use GuzzleHttp\Psr7\HttpFactory;
 use Http\Mock\Client as MockHttpClient;
 use JsonSerializable;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Client\ClientExceptionInterface;
+use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\AbstractLogger;
 use Psr\SimpleCache\CacheInterface;
@@ -482,6 +486,66 @@ final class HostSafetyTest extends TestCase
             $client->track('purchase');
             $client->close();
             self::assertCount(0, $this->http->getRequests());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string}> The evaluation mode and the API key.
+     */
+    public static function keysThatAreRefusedAsHeader(): iterable
+    {
+        foreach (['bundle', 'server'] as $mode) {
+            yield "{$mode}, line break at the end" => [$mode, "sk_secret\n"];
+            yield "{$mode}, line break and a space" => [$mode, " sk_secret\n "];
+            yield "{$mode}, line break inside" => [$mode, "sk_\nsecret"];
+        }
+    }
+
+    /**
+     * The message of the HTTP library can contain the header it refuses.
+     */
+    #[DataProvider('keysThatAreRefusedAsHeader')]
+    public function testTheApiKeyIsNotLogged(string $mode, string $apiKey): void
+    {
+        // Stands for an HTTP client that refuses it with a PSR-18 exception.
+        $refusesAsClient = new class ($apiKey) implements RequestFactoryInterface {
+            public function __construct(private readonly string $apiKey)
+            {
+            }
+
+            public function createRequest(string $method, $uri): RequestInterface
+            {
+                throw new class ("Refused: Bearer {$this->apiKey}") extends RuntimeException implements ClientExceptionInterface {
+                };
+            }
+        };
+        $logger = new class () extends AbstractLogger {
+            /** @var list<string> */
+            public array $errors = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->errors[] = $message . ' ' . ($context['error'] ?? '');
+            }
+        };
+
+        foreach ([new HttpFactory(), $refusesAsClient] as $requestFactory) {
+            $logger->errors = [];
+            $client = $this->client([
+                'apiKey' => $apiKey,
+                'evaluationMode' => $mode,
+                'localConfig' => self::bundle(),
+                'logger' => $logger,
+                'requestFactory' => $requestFactory,
+            ]);
+            $client->decide(['userId' => 'user-1'], self::DEFAULTS);
+            $client->close();
+
+            self::assertCount(2, $logger->errors, 'the config or resolve request, and the event batch');
+            foreach ($logger->errors as $error) {
+                self::assertStringNotContainsString('secret', $error);
+                self::assertStringContainsString('[API key]', $error);
+            }
         }
     }
 

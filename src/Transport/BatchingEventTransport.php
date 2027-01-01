@@ -11,6 +11,7 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Traffical\Http\HttpClientFactory;
+use Traffical\Support\ApiKeyRedactor;
 use Traffical\Support\Json;
 use Traffical\Types\TrackableEvent;
 
@@ -100,7 +101,9 @@ final class BatchingEventTransport implements EventTransport
             // Fire-and-forget: log and drop. The host request must not fail
             // because analytics delivery failed. An API key with a line break
             // ends up here too: the PSR-7 library refuses it as a header.
-            $this->logger->warning('[Traffical] Event batch delivery failed', ['error' => $e->getMessage()]);
+            $this->logger->warning('[Traffical] Event batch delivery failed', [
+                'error' => ApiKeyRedactor::message($e, $this->apiKey),
+            ]);
         }
     }
 
