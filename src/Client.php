@@ -200,7 +200,7 @@ final class Client implements PluginHost
 
         // S4: emit exactly ONE exposure event carrying only newly-exposed,
         // non-attributionOnly layers. Session dedup suppresses a
-        // (unit, layer, allocation) already exposed this session; if nothing
+        // (unit, policy, allocation) already exposed this session; if nothing
         // survives, emit no event at all.
         $exposedLayers = [];
         foreach ($decision->metadata->layers as $layer) {
@@ -211,7 +211,7 @@ final class Client implements PluginHost
                 continue;
             }
             if ($this->exposureDedup !== null) {
-                $key = ExposureDedup::key($unitKey, $layer->layerId, $layer->allocationName);
+                $key = ExposureDedup::key($unitKey, $layer->policyId, $layer->allocationName);
                 if (!$this->exposureDedup->shouldEmit($key)) {
                     continue;
                 }

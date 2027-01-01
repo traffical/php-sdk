@@ -73,14 +73,16 @@ final class ExposureShapeConformanceTest extends TestCase
             eventTransport: $capture,
         ));
 
-        // Prime the session dedup with the "already exposed" rows.
+        // Prime the session dedup with the "already exposed" rows. They name the
+        // layer only, and the policy is the one that resolved there.
         if ($alreadyExposed !== []) {
+            $policyByLayer = array_column($resolvedLayers, 'policyId', 'layerId');
             $primeLayers = [];
             foreach ($alreadyExposed as $seen) {
                 $primeLayers[] = new LayerResolution(
                     layerId: (string) $seen['layerId'],
                     bucket: 0,
-                    policyId: 'prime',
+                    policyId: (string) $policyByLayer[$seen['layerId']],
                     allocationName: (string) $seen['allocationName'],
                 );
             }
