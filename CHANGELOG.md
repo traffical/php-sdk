@@ -4,6 +4,49 @@ All notable changes to the Traffical PHP SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/). Pre-1.0, breaking changes
 land in minor releases.
 
+## [0.2.3] - 2027-01-01
+
+### Fixed
+
+- **Control-group decisions are no longer dropped as duplicates.** Decision
+  events were deduplicated by unit and assigned values. When an experiment
+  started under a running client, or a unit became eligible for one, a control
+  unit got the values it had before, so its new decision was not sent for up to
+  an hour. The key now also contains the policy, allocation and own unit of each
+  requested layer. This affected clients that live longer than one request, such
+  as queue workers. An unchanged outcome is still reported once per hour.
+  Policies that decide with a probability send more decision events than before:
+  each new probability or logged context is a decision of its own.
+- **Values without a JSON form no longer cost the whole event batch or resolve
+  request.** NaN, INF, invalid UTF-8 or an object that fails to serialize is sent
+  as `null` or repaired, and the rest is kept. In server mode, contexts with such
+  a value shared one cache key, so a unit could get the assignments of another
+  one.
+- **The API key no longer ends up in the log.** An HTTP library can refuse a key
+  with a line break and repeat it in its message. The log now shows `[API key]`.
+  If you use Guzzle and your key was read from a file, check your logs for lines
+  that contain "is not valid header value".
+- **A large dynamic allocation count no longer exhausts the memory.** A count
+  above 10,000 skips the policy.
+
+### Changed
+
+- **Malformed config bundles are rejected as a whole**, per the host-safety rules
+  of sdk-spec 0.10.0 (S11). Bucket counts and ranges out of bounds used to be
+  converted to other numbers, which moves units between allocations. The check
+  now also covers `localConfig`, cached bundles and custom config sources. The
+  client keeps the last good bundle, or uses your defaults, and logs a warning.
+  Valid bundles resolve as before.
+- **Errors in the cache, transport, assignment logger or PSR-3 logger no longer
+  reach your application.** They are logged. If your code relied on an exception
+  from an assignment logger, look for it in the log.
+- If the server sends `X-Suggested-Refresh-Ms`, it sets the TTL of the cached
+  config, from 1 second to 24 hours.
+- A bucket range that ends right before it starts is accepted as empty. A policy
+  at 0% rollout is served that way.
+- Advances the `tests/sdk-spec` submodule to v0.10.0 and enforces its
+  `hostile_bundles` conformance vectors.
+
 ## [0.2.2] - 2026-09-12
 
 ### Fixed
