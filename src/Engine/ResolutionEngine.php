@@ -62,6 +62,7 @@ final class ResolutionEngine
                 unitKeyValue: $result->unitKeyValue,
                 layers: $result->layers,
                 filteredContext: $filteredContext,
+                outcomeContextFields: $result->outcomeContextFields,
             ),
         );
     }
@@ -97,6 +98,8 @@ final class ResolutionEngine
         $layers = [];
         /** @var list<BundlePolicy> $matchedPolicies */
         $matchedPolicies = [];
+        /** @var list<string>|null $outcomeContextFields */
+        $outcomeContextFields = null;
 
         if ($bundle === null) {
             return new ResolutionResult($assignments, '', $layers, $matchedPolicies);
@@ -253,7 +256,7 @@ final class ResolutionEngine
                 }
             }
 
-            $layers[] = new LayerResolution(
+            $resolution = new LayerResolution(
                 layerId: $layer->id,
                 bucket: $bucket,
                 policyId: $matchedPolicy?->id,
@@ -272,9 +275,38 @@ final class ResolutionEngine
                     : null,
                 modelVersion: $matchedModelVersion,
             );
+            $layers[] = $resolution;
+
+            $hasProbability = $resolution->probability !== null;
+            if ($hasParams && $matchedPolicy !== null && ($hasProbability || $matchedPolicy->entityConfig !== null)) {
+                $outcomeContextFields = [
+                    ...($outcomeContextFields ?? []),
+                    ...self::outcomeContextFields($matchedPolicy, $hasProbability),
+                ];
+            }
         }
 
-        return new ResolutionResult($assignments, $projectUnitKeyValue, $layers, $matchedPolicies);
+        return new ResolutionResult(
+            $assignments,
+            $projectUnitKeyValue,
+            $layers,
+            $matchedPolicies,
+            $outcomeContextFields !== null ? array_values(array_unique($outcomeContextFields)) : null,
+        );
+    }
+
+    /**
+     * The context fields that make a decision of this policy a different one,
+     * even with the same allocation. See {@see DecisionMetadata}.
+     *
+     * @return list<string>
+     */
+    private static function outcomeContextFields(BundlePolicy $policy, bool $hasProbability): array
+    {
+        return [
+            ...($policy->entityConfig->entityKeys ?? []),
+            ...($hasProbability ? ($policy->contextLogging->allowedFields ?? []) : []),
+        ];
     }
 
     /**
